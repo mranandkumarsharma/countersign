@@ -1,5 +1,7 @@
 # Countersign
 
+[![test](https://github.com/mranandkumarsharma/countersign/actions/workflows/test.yml/badge.svg)](https://github.com/mranandkumarsharma/countersign/actions/workflows/test.yml)
+
 An AI agent fills in a payment form. The page shows **4,820.50**. The request that the page is about to send says **482050**.
 
 ![Countersign stopped a payment: the page showed 4820.50, and 482050 was about to be sent](docs/images/stopped.png)
@@ -54,7 +56,7 @@ A rule can compare fields with a list from a CSV file, set a highest amount, ask
 - **It guards the browser, not the computer.** An agent that can run commands on the same computer as you can use other programs, or change Countersign's files. Give such an agent another user account, or run Countersign on another computer.
 - **Reading is judged by the address.** A link such as `/invoices/12?action=approve` is held because of its words. A website that changes something through a link that looks harmless isn't noticed, unless you allow only the pages that you name.
 - **Some websites won't work**: those that need websockets, and those that turn away automated browsers.
-- It uses Google Chrome only, and it has been run on macOS only.
+- It uses Google Chrome only. The tests pass on macOS and Linux. Nobody has tried it on Windows.
 
 [docs/SECURITY.md](docs/SECURITY.md) has the whole list.
 
