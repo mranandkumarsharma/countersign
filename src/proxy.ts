@@ -9,7 +9,7 @@ import type { Duplex } from 'node:stream';
 import { TLSSocket } from 'node:tls';
 import type { Certificates } from './cert.ts';
 import { NotSent, type Gate, type Reply, type Session, type Ticket } from './gate.ts';
-import type { Asked } from './read.ts';
+import { TELLING, type Asked } from './read.ts';
 import { mayRead, pathOf, ruleFor, type Site } from './rules.ts';
 
 const LARGEST = 25 * 1024 * 1024;
@@ -102,8 +102,15 @@ export class Proxy {
     if (ticket !== null) return this.waiting(res, url, ticket);
 
     const length = Number(req.headers['content-length'] ?? 0) || (req.headers['transfer-encoding'] ? 1 : 0);
-    const plain = ['GET', 'HEAD', 'OPTIONS'].includes(method) && !length && !req.headers['x-http-method-override'] && !req.headers['x-method-override'];
-    if (plain && (method !== 'GET' || url.origin !== site.origin && !rulesFor(site, url) || mayRead(site, url)) || plain && this.session.person) return this.read(req, res, url, method);
+    // Many websites run the same code for HEAD and OPTIONS as for GET, so the address counts for all three.
+    const plain = ['GET', 'HEAD', 'OPTIONS'].includes(method) && !length && !TELLING.some(name => req.headers[name] !== undefined);
+    const reads = mayRead(url.origin === site.origin ? site : { ...site, reading: 'open' }, url) && (url.origin === site.origin || !rulesFor(site, url));
+    if (plain && (reads || this.session.person)) return this.read(req, res, url, method);
+    // Chrome asks another address first whether a page may send it something. That question is answered here.
+    if (plain && method === 'OPTIONS' && req.headers.origin && req.headers['access-control-request-method']) {
+      res.writeHead(204, { 'access-control-allow-origin': req.headers.origin, 'access-control-allow-credentials': 'true', 'access-control-allow-methods': req.headers['access-control-request-method'], 'access-control-allow-headers': req.headers['access-control-request-headers'] ?? '', 'access-control-max-age': '0', vary: 'origin' });
+      return void res.end();
+    }
 
     const body = await bytes(req);
     if (!body) return page(res, 413, 'Stopped', 'This request is too large to be checked. Nothing was sent.');

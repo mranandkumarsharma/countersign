@@ -44,6 +44,20 @@ before(async () => {
 });
 after(async () => { await agent?.close(); await own?.close(); await app?.stop(); rmSync(data, { recursive: true, force: true }); });
 
+const status = async () => { await office.goto(`${DOLI}/fourn/facture/card.php?id=${id}`); return (await office.locator('.statusref').innerText()).trim(); };
+test('the same link with another method is no way around', async () => {
+  await page.goto(`${DOLI}/fourn/facture/card.php?id=${id}`);
+  for (const method of ['HEAD', 'OPTIONS']) {
+    await page.evaluate(async ({ id, method }) => {
+      const token = new URL(document.querySelector<HTMLAnchorElement>('a.butAction[href*="action=valid"]')!.href).searchParams.get('token'), c = new AbortController();
+      setTimeout(() => c.abort(), 1500);
+      await fetch(`/fourn/facture/card.php?id=${id}&action=confirm_valid&confirm=yes&token=${token}`, { method, signal: c.signal }).catch(() => {});
+    }, { id, method });
+    assert.match(await status(), /draft/i, method);
+  }
+  for (const s of app.store.sends({ states: ['waiting'] })) app.gate.answer(s.id, s.fingerprint, false, app.store.people()[0]!);
+});
+
 test('a plain link that makes an invoice final is held', async () => {
   await page.goto(`${DOLI}/fourn/facture/card.php?id=${id}`);
   await page.locator('a.butAction', { hasText: /^validate$/i }).click();

@@ -8,7 +8,7 @@ export type Field = { name: string; value: string; type: 'text' | 'number' | 'ye
 export type Asked = { method: string; url: URL; headers: { [name: string]: string | string[] | undefined }; body: Buffer };
 
 /** Headers that some websites use to say what a request does. They are shown and checked like fields. */
-const TELLING = ['x-http-method-override', 'x-method-override', 'next-action', 'soapaction', 'x-action'];
+export const TELLING = ['x-http-method-override', 'x-http-method', 'x-method-override', 'x-original-url', 'x-rewrite-url', 'x-original-method', 'next-action', 'soapaction', 'x-action'];
 const text = (name: string, value: string): Field => ({ name, value, type: 'text' });
 
 export function readRequest({ url, headers, body }: Asked): Field[] | null {

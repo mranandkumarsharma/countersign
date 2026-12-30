@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { startPortal } from '../sample/portal.ts';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import { createServer } from 'node:https';
@@ -197,6 +198,23 @@ test('the history shows when somebody changed it', () => using({}, async w => {
   assert.throws(() => db.exec(`UPDATE history SET who = 'nobody' WHERE id = 5`), /not changed/);
   db.exec(`DROP TRIGGER history_stays; UPDATE history SET who = 'nobody' WHERE id = 5`);
   assert.equal(w.store.verify().broken, 5);
+}));
+
+test('a changing link is held with every method, on every address, and with every header that names another address', () => using({}, async w => {
+  const other = await startPortal();
+  try {
+    w.store.saveSite({ ...w.site, also: [other.origin] }, 'test', 'also');
+    for (const method of ['GET', 'HEAD', 'OPTIONS']) for (const from of [w.portal, other]) void w.ask(method, `${from.origin}/payments/void?id=PAY-1`).catch(() => {});
+    for (const header of ['x-original-url', 'x-rewrite-url', 'x-http-method']) void w.ask('GET', '/payments', undefined, { [header]: '/payments/void?id=PAY-1' }).catch(() => {});
+    await until(() => w.store.sends({ states: ['waiting'] }).length === 9);
+    assert.deepEqual([changes(w.portal), changes(other)], [[], []]);
+    // Reading works everywhere, and a page may ask whether it can send something to another address.
+    assert.equal((await w.ask('HEAD', '/payments')).status, 200);
+    assert.equal((await w.ask('GET', `${other.origin}/payments`)).status, 200);
+    const may = await w.ask('OPTIONS', `${other.origin}/payments/void`, undefined, { origin: w.portal.origin, 'access-control-request-method': 'DELETE', 'access-control-request-headers': 'x-a' });
+    assert.deepEqual([may.status, may.headers['access-control-allow-origin'], may.headers['access-control-allow-headers']], [204, w.portal.origin, 'x-a']);
+    assert.deepEqual(changes(other).filter(r => r.includes('void')), []);
+  } finally { other.server.closeAllConnections(); other.server.close(); }
 }));
 
 test('https is opened, checked and sent on, with a certificate that openssl accepts', () => using({}, async w => {
