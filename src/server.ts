@@ -10,6 +10,7 @@ import { AgentApi, Refused, type Doing } from './agent-api.ts';
 import { hashKey, hashPassword, newKey, rightPassword } from './auth.ts';
 import { readCsv, writeCsv } from './csv.ts';
 import type { Gate } from './gate.ts';
+import { KITS } from './kits.ts';
 import { ruleProblem, suggest, type Rule, type Site } from './rules.ts';
 import { connect, type Sessions } from './sessions.ts';
 import type { Agent, Person, Role } from './store.ts';
@@ -53,7 +54,7 @@ export async function startServer({ gate, sessions, port, host = '127.0.0.1', ur
     const all = store.sends({ limit: 300 }), open = store.sends({ states: ['waiting', 'approved', 'sending', 'unknown'], limit: 500 });
     const names = new Map(store.agents().map(a => [a.id, a.name]));
     return {
-      me: person, now: Date.now(), sends: [...open, ...all.filter(s => !open.some(o => o.id === s.id))].map(s => ({ ...s, by: names.get(s.agent ?? 0) ?? 'Agent', held: gate.isHeld(s.id), picture: sessions.pictures.has(s.id), votes: s.needs > 1 || s.state === 'waiting' ? store.votes(s.id) : [] })),
+      me: person, now: Date.now(), kits: Object.entries(KITS).map(([id, k]) => [id, k.title]), sends: [...open, ...all.filter(s => !open.some(o => o.id === s.id))].map(s => ({ ...s, by: names.get(s.agent ?? 0) ?? 'Agent', held: gate.isHeld(s.id), picture: sessions.pictures.has(s.id), votes: s.needs > 1 || s.state === 'waiting' ? store.votes(s.id) : [] })),
       sites: store.sites(), lists: store.lists().map(l => ({ id: l.id, name: l.name, columns: l.columns, count: l.rows.length, first: l.rows.slice(0, 5) })), agents: store.agents(),
       sessions: sessions.list().map(l => ({ id: l.id, site: l.site, agent: l.agent, name: l.name, task: l.task, started: l.started, person: l.person, shared: l.shared, running: l.browser.running, refused: [...l.proxy.refused].slice(0, 20) })),
       people: person.role === 'admin' ? store.people() : store.people().map(({ id, name, role, off }) => ({ id, name, role, off })),
@@ -103,12 +104,15 @@ export async function startServer({ gate, sessions, port, host = '127.0.0.1', ur
     '/api/site': (me, b) => {
       const p = need(me, 'admin'), origin = originOf(b.origin);
       if (store.sites().some(s => s.origin === origin)) throw new Wrong(409, 'That website is already here.');
-      return { id: store.addSite(text(b.name, 60) || new URL(origin).hostname, origin, p.name).id };
+      const made = store.addSite(text(b.name, 60) || new URL(origin).hostname, origin, p.name), kit = Object.hasOwn(KITS, String(b.kit)) ? KITS[String(b.kit)] : undefined;
+      if (kit) store.saveSite({ ...made, rules: kit.rules, ...kit.repeats ? { repeats: kit.repeats } : {}, pages: kit.pages ?? [] }, p.name, `${made.name}: the ready-made rules for ${kit.title} were added`);
+      return { id: made.id };
     },
     '/api/site/save': (me, b) => {
       const p = need(me, 'admin'), s = site(b.id), also = (b.also as string[]).map(originOf), pages = (b.pages as string[]).map(x => text(x)).filter(x => x.startsWith('/'));
       const next: Site = { ...s, name: text(b.name, 60) || s.name, also: [...new Set(also)].filter(o => o !== s.origin), pages: [...new Set(pages)], reading: b.reading === 'listed' ? 'listed' : 'open' };
-      store.saveSite(next, p.name, `${next.name}: reading ${next.reading}, pages ${next.pages.join(' ') || 'none'}, also ${next.also.join(' ') || 'none'}`);
+      if (b.repeats !== undefined) { delete next.repeats; if (b.repeats === 'first' || b.repeats === 'last') next.repeats = b.repeats; }
+      store.saveSite(next, p.name, `${next.name}: reading ${next.reading}, pages ${next.pages.join(' ') || 'none'}, also ${next.also.join(' ') || 'none'}, repeated names ${next.repeats ?? 'not certain'}`);
     },
     '/api/list': (me, b) => { const p = need(me, 'admin'), name = text(b.name, 60); if (!name) throw new Wrong(400, 'The list needs a name.'); let l; try { l = readCsv(String(b.csv ?? '')); } catch (e) { throw new Wrong(400, (e as Error).message); } store.saveList(name, l.columns, l.rows, p.name); },
     '/api/list/remove': (me, b) => {
@@ -220,7 +224,11 @@ export async function startServer({ gate, sessions, port, host = '127.0.0.1', ur
         // Another website that is open in the same browser can't press these buttons.
         if (!URL.canParse(req.headers.origin ?? '') || !mine.has(new URL(req.headers.origin!).host)) throw new Wrong(403, 'Not from this page.');
         if (path === '/api/sign-out') { const token = /countersign=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]; if (token) store.signOut(hashKey(token)); res.setHeader('set-cookie', 'countersign=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); return reply(200, {}); }
-        if (Object.hasOwn(act, path)) return reply(200, await act[path]!(who(req), await json(req), res) ?? {});
+        if (Object.hasOwn(act, path)) {
+          const answer = await act[path]!(who(req), await json(req), res) ?? {};
+          if (/^\/api\/(rule|site|list)/.test(path)) gate.refresh();
+          return reply(200, answer);
+        }
       }
       throw new Wrong(404, 'There is nothing here.');
     } catch (error) {

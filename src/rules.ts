@@ -18,7 +18,7 @@ export type FieldRule = {
 export type Rule = {
   id: string; name: string;
   /** `*` stands for one part of the path. For another address than the website's own, it starts with that. `when` tells apart requests that go to the same address. */
-  match: { method: string; path: string; when?: { [field: string]: string } };
+  match: { method: string; path: string; when?: { [field: string]: string | string[] } };
   /** ask: a person approves each one. allow: sent if every check passes. read: it changes nothing. stop: never. */
   then: 'ask' | 'allow' | 'read' | 'stop';
   /** In a name, `*` stands for anything: `lines.*.note`. */
@@ -44,6 +44,8 @@ export type Site = {
   /** open: every page may be read. listed: only the pages in `pages`; anything else is asked about. */
   reading: 'open' | 'listed';
   pages: string[];
+  /** Which one the website uses when a name is sent twice with different values. Without this, nobody can know. */
+  repeats?: 'first' | 'last';
   rules: Rule[];
 };
 export type List = { id: number; name: string; columns: string[]; rows: string[][] };
@@ -55,6 +57,8 @@ export type Line = {
   /** What the list or the rule says it should be. */
   expected: string | null;
   kind: 'shown' | 'ignored' | 'secret';
+  /** It was also sent with these values, which the website doesn't use. */
+  unused?: string[];
   problem: string | null;
 };
 export type OnPage = { name: string; label: string; value: string; visible: boolean };
@@ -62,28 +66,71 @@ export type OnPage = { name: string; label: string; value: string; visible: bool
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const like = (pattern: string, value: string): boolean => new RegExp(`^${pattern.split('*').map(escape).join('[^/]*')}$`).test(value);
 
+export type Settled = Field & { unused?: string[] };
+/** Leaves one field for each name, as far as it is certain which one counts. A name that ends with [] is a list. */
+export function settle(fields: Field[], repeats: Site['repeats']): Settled[] {
+  const names = new Map<string, Field[]>();
+  for (const f of fields) names.set(f.name, [...names.get(f.name) ?? [], f]);
+  return [...names.values()].flatMap((all): Settled[] => {
+    if (all.length === 1 || all[0]!.name.endsWith('[]')) return all;
+    if (all.every(f => f.value === all[0]!.value && f.type === all[0]!.type)) return [all[0]!];
+    if (!repeats) return all;
+    const used = all.at(repeats === 'last' ? -1 : 0)!;
+    return [{ ...used, unused: [...new Set(all.map(f => f.value).filter(v => v !== used.value))] }];
+  });
+}
+/** Names that a website may take for one and the same, although they are written differently and have different values:
+ * in the address and in the form, `Amount` and `amount`, or `amount.1`, ` amount_1` and `amount_1` as PHP does it. */
+export function doubles(fields: Field[]): Set<string> {
+  const plain = (name: string) => name.replace(/^\?/, '').split('\0')[0]!.trim().toLowerCase().replace(/[\s.]/g, '_'), base = (name: string) => plain(name).replace(/(?<=.)\[.*$/s, '');
+  const names = new Map<string, Field[]>(), found = new Set<string>();
+  for (const f of fields) for (const key of new Set([plain(f.name), base(f.name)])) names.set(key, [...names.get(key) ?? [], f]);
+  for (const [key, all] of names) {
+    const bare = all.filter(f => plain(f.name) === key);
+    if (bare.length === 0) continue; // `lines[0]` and `lines[1]` are two things
+    for (const f of all) if (bare.some(b => b.name !== f.name && b.value !== f.value)) { found.add(f.name); for (const b of bare) if (b.name !== f.name) found.add(b.name); }
+  }
+  return found;
+}
 /** The address as rules write it: only the path, if it's on the website itself. */
 export const pathOf = (site: Site, url: URL): string => (url.origin === site.origin ? '' : url.origin) + url.pathname;
 export function ruleFor(site: Site, method: string, path: string, fields: Field[]): Rule | undefined {
+  const unclear = doubles(fields).size > 0;
   const fits = site.rules.filter(r => r.match.method === method && like(r.match.path, path)
-    && Object.entries(r.match.when ?? {}).every(([name, value]) => { const all = fields.filter(f => f.name === name); return all.length === 1 && all[0]!.value === value; }));
+    // What goes on without a person has to be certain. Many websites also listen to the address: `?action=pay` counts more than the form's `action=prepare`.
+    && (r.then === 'ask' || r.then === 'stop' || !unclear && fields.every(f => !f.name.startsWith('?') || r.match.when?.[f.name] !== undefined || fieldRule(r, f.name) !== undefined))
+    && Object.entries(r.match.when ?? {}).every(([name, value]) => { const all = fields.filter(f => f.name === name); return all.length === 1 && [value].flat().includes(all[0]!.value); }));
   // The most exact rule counts, and between equals the strictest.
   const strict = { stop: 0, ask: 1, allow: 2, read: 3 };
   const exact = (r: Rule) => Object.keys(r.match.when ?? {}).length * 100 - r.match.path.split('*').length;
   return fits.sort((a, b) => exact(b) - exact(a) || strict[a.then] - strict[b.then])[0];
 }
 
+const FORGERY = /^_?(csrf|xsrf)[\w-]*$|^_token$|^authenticity_token$|^_wpnonce$|^sesskey$/;
 /** Links that often change something although they look like pages. */
 const CHANGING = /(^|[^a-z])(delete|remove|destroy|void|cancel|approve|confirm|validate|reopen|disable|enable|activate|deactivate|unsubscribe|revoke|purge|execute|sign-?out|log-?out)($|[^a-z])/i;
+/** Whether a name in a rule means this field: the same one, or with a `*` that stands for anything. */
+export const means = (pattern: string, name: string): boolean => pattern === name || pattern.includes('*') && new RegExp(`^${pattern.split('*').map(escape).join('.*')}$`, 's').test(name);
 export function fieldRule(rule: Rule | undefined, name: string): FieldRule | undefined {
   if (!rule) return undefined;
   if (Object.hasOwn(rule.fields, name)) return rule.fields[name];
-  const fits = Object.keys(rule.fields).filter(p => p.includes('*') && new RegExp(`^${p.split('*').map(escape).join('.*')}$`, 's').test(name));
+  const fits = Object.keys(rule.fields).filter(p => means(p, name));
   return rule.fields[fits.sort((a, b) => b.length - a.length)[0] ?? ''];
 }
+/** A person wrote down this page. A `*` in it stands for a number or a name, and never for a word such as "delete". */
+const opens = (page: string, value: string): boolean => {
+  const parts = new RegExp(`^${page.split('*').map(escape).join('([^/?&]*)')}$`).exec(value);
+  return parts !== null && !parts.slice(1).some(part => CHANGING.test(decodeSafely(part)));
+};
+/** A file such as delete-icon.svg isn't a link that deletes something. */
+const FILE = /\.(?:m?js|css|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|wasm)$/i;
 export function mayRead(site: Site, url: URL): boolean {
-  if (site.pages.some(p => like(p, url.pathname + url.search) || like(p, url.pathname) && !CHANGING.test(decodeSafely(url.search)))) return true;
-  return site.reading === 'open' && !CHANGING.test(decodeSafely(url.pathname + url.search));
+  if (site.pages.some(p => opens(p, p.includes('?') ? url.pathname + url.search : url.pathname) && (p.includes('?') || !CHANGING.test(decodeSafely(url.search))))) return true;
+  // A link with a token against forged requests is one that changes something. Reading needs none.
+  const names = [...url.searchParams.keys()].map(n => n.toLowerCase());
+  if (CHANGING.test(decodeSafely(url.search)) || names.some(n => FORGERY.test(n)) || names.includes('token') && names.some(n => /^(action|do|op|cmd|task)$/.test(n))) return false;
+  const path = decodeSafely(url.pathname), file = FILE.test(path);
+  return (file || site.reading === 'open') && !CHANGING.test(file ? path.slice(0, path.lastIndexOf('/')) : path);
 }
 const decodeSafely = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 
@@ -104,9 +151,11 @@ export function same(a: string, b: string, as: FieldRule['as'] = 'text'): boolea
 const SECRET = /pass(word|wd|code|phrase)?$|pwd|secret|api_?key|\botp\b|one.?time|\bcvv\b|\bcvc\b|card.?number|\bpin\b/i;
 const TOKEN = /csrf|xsrf|authenticity|nonce|viewstate|eventvalidation|requestverification|(^|[_.?-])token$|form_?(build_)?id$|captcha|(^|[_.])(ts|timestamp)$/i;
 export const isSecret = (name: string): boolean => SECRET.test(name);
+const isRpc = (f: { name: string; value: string }): boolean => f.name === 'jsonrpc' && f.value === '2.0';
 /** A guess for a request that nobody has taught yet. A person sees it and can change it. */
-export function guess(field: Field): FieldRule['is'] {
+export function guess(field: Field, all: Field[] = []): FieldRule['is'] {
   if (isSecret(field.name)) return 'secret';
+  if (field.name === 'id' && all.some(isRpc)) return 'ignore'; // JSON-RPC counts its requests
   if (TOKEN.test(field.name) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(field.value) || /^(?=.*\d)(?=.*[a-f])[0-9a-f]{32,}$/i.test(field.value)) return 'ignore';
   return 'show';
 }
@@ -115,25 +164,27 @@ const words = (name: string) => name.replace(/^[?@]/, '').split('.').at(-1)!.rep
 const nice = (name: string) => { const w = words(name); return w.charAt(0).toUpperCase() + w.slice(1); };
 
 /** Compares every field with the rule, the list and the page. `problems` stop the request before anybody is asked. */
-export function check(rule: Rule | undefined, fields: Field[], page: OnPage[], list?: List): Line[] {
+export function check(rule: Rule | undefined, fields: Settled[], page: OnPage[], list?: List): Line[] {
   const row = rule?.list && list ? findRow(rule.list, list, fields) : undefined;
+  const twoWays = doubles(fields);
   const lines = fields.map((field): Line => {
     const own = fieldRule(rule, field.name);
-    const is = own?.is ?? (isSecret(field.name) ? 'secret' : rule ? 'show' : guess(field) === 'ignore' ? 'ignore' : 'show');
+    const is = own?.is ?? (isSecret(field.name) ? 'secret' : rule ? 'show' : guess(field, fields) === 'ignore' ? 'ignore' : 'show');
     const input = page.find(p => p.name === field.name && p.visible) ?? page.find(p => p.visible && p.label !== '' && p.label === own?.label);
     const line: Line = { name: field.name, label: own?.label ?? input?.label ?? page.find(p => p.name === field.name && p.label)?.label ?? nice(field.name), value: field.value, type: field.type,
-      page: input?.value ?? page.find(p => p.visible && p.value !== '' && p.value === field.value)?.value ?? null, expected: null, kind: is === 'secret' ? 'secret' : is === 'ignore' ? 'ignored' : 'shown', problem: null };
+      page: input?.value ?? page.find(p => p.visible && p.value !== '' && p.value === field.value)?.value ?? null, expected: null, kind: is === 'secret' ? 'secret' : is === 'ignore' ? 'ignored' : 'shown', problem: null, ...field.unused && is !== 'secret' ? { unused: field.unused } : {} };
     // The page shows another writing of this value, such as 4820.50 while 482050 is sent.
     if (line.page === null && digits(field.value).length > 2) line.page = page.find(p => p.visible && digits(p.value) === digits(field.value))?.value ?? null;
     const problem = (text: string) => { line.problem ??= text; };
     if (is === 'secret') { line.value = '••••••'; line.page = null; return line; }
     if (!rule) return line;
-    if (fields.filter(f => f.name === field.name).length > 1 && own) problem('sent twice');
+    if (!field.name.endsWith('[]') && fields.filter(f => f.name === field.name).length > 1 && own) problem('sent twice, with different values');
+    if (twoWays.has(field.name) && (own ? own.is !== 'ignore' : rule.match.when?.[field.name] !== undefined)) problem('sent in two ways, with different values');
     if (!own) { if (rule.others === 'stop') problem('a field that the rule doesn\'t know'); return line; }
     if (is === 'ignore') return line;
     if (is === 'same') { line.expected = own.value ?? ''; if (!same(field.value, line.expected, own.as)) problem('it should always be the same'); }
     if (own.max !== undefined) { const n = toNumber(field.value); if (n === null) problem('it is not a clear number'); else if (n > own.max) { line.expected ??= `at most ${own.max}`; problem(`more than ${own.max}`); } }
-    if (field.name === rule.list?.field && typeof row !== 'object') problem(!list ? 'the list is gone' : row === 'many' ? `more than once on the list "${list.name}"` : `not on the list "${list.name}"`);
+    if (rule.list && means(rule.list.field, field.name) && typeof row !== 'object') problem(!list ? 'the list is gone' : row === 'many' ? `more than once on the list "${list.name}"` : `not on the list "${list.name}"`);
     if (own.column && typeof row === 'object') {
       line.expected = row[list!.columns.indexOf(own.column)] ?? null;
       if (line.expected === null || !same(field.value, line.expected, own.as)) problem(`it doesn't match the list "${list!.name}"`);
@@ -141,12 +192,12 @@ export function check(rule: Rule | undefined, fields: Field[], page: OnPage[], l
     return line;
   });
   for (const [name, own] of Object.entries(rule?.fields ?? {}))
-    if (own.is !== 'ignore' && !name.includes('*') && !fields.some(f => f.name === name) && (own.column || own.is === 'same' || rule!.once?.includes(name) || rule!.above?.field === name || own.max !== undefined))
+    if (own.is !== 'ignore' && !fields.some(f => means(name, f.name)) && (own.column || own.is === 'same' || rule!.once?.includes(name) || rule!.above?.field === name || own.max !== undefined))
       lines.push({ name, label: own.label ?? nice(name), value: '', type: 'empty', page: null, expected: own.value ?? null, kind: 'shown', problem: 'missing' });
   return lines;
 }
 function findRow(how: NonNullable<Rule['list']>, list: List, fields: Field[]): string[] | 'none' | 'many' {
-  const at = list.columns.indexOf(how.column), key = fields.find(f => f.name === how.field)?.value.trim();
+  const at = list.columns.indexOf(how.column), keys = new Set(fields.filter(f => means(how.field, f.name)).map(f => f.value.trim())), key = keys.size === 1 ? [...keys][0] : undefined;
   const rows = at < 0 || !key ? [] : list.rows.filter(r => r[at]?.trim() === key);
   return rows.length === 0 ? 'none' : rows.length > 1 ? 'many' : rows[0]!;
 }
@@ -155,8 +206,8 @@ function findRow(how: NonNullable<Rule['list']>, list: List, fields: Field[]): s
 export function peopleNeeded(rule: Rule | undefined, fields: Field[]): number {
   const usual = Math.max(1, rule?.people ?? 1);
   if (!rule?.above) return usual;
-  const n = toNumber(fields.find(f => f.name === rule.above!.field)?.value ?? '');
-  return n === null || Math.abs(n) > rule.above.amount ? Math.max(usual, rule.above.people) : usual;
+  const all = fields.filter(f => means(rule.above!.field, f.name)).map(f => toNumber(f.value));
+  return all.length === 0 || all.some(n => n === null || Math.abs(n) > rule.above!.amount) ? Math.max(usual, rule.above.people) : usual;
 }
 
 export type Answer = { status: number; location?: string; type?: string; body?: Buffer };
@@ -197,13 +248,14 @@ const TELLS_APART = /^[?@]?(?:.*\.)?(action|method|model|op|operation|operationN
 /** A first rule from a request that a person has just seen. They can change all of it. */
 export function suggest(site: Site, send: { method: string; url: string; lines: Line[] }, id: string): Rule {
   const plain = send.lines.filter(l => l.kind === 'shown');
-  const when = Object.fromEntries(plain.filter(l => TELLS_APART.test(l.name) && l.value.length < 60).map(l => [l.name, l.value]));
+  const when = Object.fromEntries(plain.filter(l => TELLS_APART.test(l.name) && l.value.length < 60 && !(l.name === 'method' && l.value === 'call' && send.lines.some(isRpc))).map(l => [l.name, l.value]));
   const url = new URL(send.url), last = url.pathname.split('/').filter(p => p && !/\d/.test(p)).at(-1) ?? 'request';
   const hidden = (l: Line) => l.page === null && l.type !== 'file';
   return {
     id, name: nice(String(Object.values(when)[0] ?? last)), then: 'ask', others: 'stop',
     match: { method: send.method, path: pathOf(site, url).replace(/\/\d+(?=\/|$)/g, '/*'), ...Object.keys(when).length ? { when } : {} },
-    fields: Object.fromEntries(send.lines.map((l): [string, FieldRule] => [l.name,
+    // A number at the end of a name is usually that of a record: `amount_17`.
+    fields: Object.fromEntries(send.lines.map((l): [string, FieldRule] => [l.name.replace(/_\d+$/, '_*'),
       l.kind === 'secret' ? { is: 'secret', label: l.label } : l.kind === 'ignored' ? { is: 'ignore' }
         : l.name in when || hidden(l) && l.value.length < 40 && !/\d{3}/.test(l.value) ? { is: 'same', label: l.label, value: l.value } : { is: 'show', label: l.label }])),
   };
@@ -214,6 +266,7 @@ export function ruleProblem(rule: Rule, lists: List[]): string | null {
   if (typeof rule !== 'object' || !rule || typeof rule.id !== 'string' || typeof rule.fields !== 'object' || !rule.fields || !rule.match) return 'That is not a rule.';
   if (!rule.name?.trim()) return 'The rule needs a name.';
   if (!/^[A-Z]{3,10}$/.test(rule.match?.method ?? '') || !/^(\/|https?:\/\/[^/]+\/)/.test(rule.match.path ?? '')) return 'The rule needs a method and a path.';
+  if (!Object.values(rule.match.when ?? {}).flat().every(v => typeof v === 'string')) return 'The conditions have to be texts.';
   if (!['ask', 'allow', 'read', 'stop'].includes(rule.then) || !['stop', 'show'].includes(rule.others)) return 'That is not something a rule can do.';
   for (const [name, f] of Object.entries(rule.fields)) {
     if (!['show', 'same', 'ignore', 'secret'].includes(f.is)) return `"${name}" has an unknown setting.`;

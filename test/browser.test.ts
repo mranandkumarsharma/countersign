@@ -73,6 +73,13 @@ test('no other way out of the page changes anything', async () => {
   other.close();
 });
 
+test('a sign-in stays, also when the website only keeps it until the browser closes', async () => {
+  const open = () => (live.browser as unknown as { open(): Promise<import('playwright-core').BrowserContext> }).open();
+  await (await open()).addCookies([{ name: 'signed', value: 'in', url: w.portal.origin }]);
+  await live.browser.close();
+  assert.equal((await (await open()).cookies(w.portal.origin)).find(c => c.name === 'signed')?.value, 'in');
+});
+
 test('when Chrome quits, the next step starts it again', async () => {
   await live.browser.close();
   const seen = await live.browser.look();

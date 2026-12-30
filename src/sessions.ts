@@ -6,7 +6,7 @@ import { AgentBrowser } from './browser.ts';
 import type { Certificates } from './cert.ts';
 import type { Gate, Session } from './gate.ts';
 import { Proxy } from './proxy.ts';
-import type { Rule } from './rules.ts';
+import { means, type Rule } from './rules.ts';
 import type { Agent, Send } from './store.ts';
 
 export type Live = Session & { proxy: Proxy; browser: AgentBrowser; started: number; shared: boolean; /** What a program has to know to control this browser. */ key: string };
@@ -70,7 +70,7 @@ export class Sessions {
     } catch (error) { const note = `${rule.look} could not be opened: ${(error as Error).message.split('\n')[0]}`; store.tell(send.id, note); return note; }
     finally { if (!working) await this.stop(live.id); }
   }
-  private wanted(send: Send, rule: Rule): string[] { return rule.once!.map(name => send.lines.find(l => l.name === name)?.value ?? '').filter(Boolean); }
+  private wanted(send: Send, rule: Rule): string[] { return rule.once!.map(name => send.lines.find(l => means(name, l.name))?.value ?? '').filter(Boolean); }
 }
 
 /** Passes messages between a program and the agent's browser. The few that would open another way out are refused. */

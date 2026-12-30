@@ -74,6 +74,7 @@ function field(l, s) {
   if (l.problem && l.expected) more.push(`It should be ${l.expected}.`);
   if (l.page !== null && l.page !== l.value && l.kind === 'shown') more.push(`The page showed ${l.page}.`);
   else if (l.page === null && l.kind === 'shown' && l.value && s.sawPage) more.push('The page didn\'t show this one.');
+  if (l.unused?.length) more.push(`It was also sent as ${l.unused.map(v => `"${v}"`).join(' and ')}, which this website doesn't use.`);
   return h(`div.field${l.problem ? '.bad' : ''}`, {}, h('span', {}, l.label), h('b', {}, l.type === 'empty' ? (l.problem === 'missing' ? 'missing' : 'empty') : l.value), h('i', {}, right), more.length ? h('small', {}, more.join(' ')) : null);
 }
 function slip(s) {
@@ -161,7 +162,7 @@ async function teach(s) { try { rule(site(s.site), (await post('/api/suggest', {
 function rule(w, r, from = null) {
   const known = w.rules.some(x => x.id === r.id), r0 = structuredClone(r), listOf = () => state.lists.find(l => String(l.id) === f.querySelector('[name=list]').value);
   const then = [['ask', 'Ask a person', 'Every time, after the checks'], ['allow', 'Send it', 'If every check passes, without asking'], ['read', 'It changes nothing', 'A search, for example. Always let it through'], ['stop', 'Never', 'Stop it, and don\'t ask']];
-  const value = name => from?.lines.find(l => l.name === name)?.value ?? '';
+  const value = name => from?.lines.find(l => l.name === name || l.name.replace(/_\d+$/, '_*') === name)?.value ?? '';
   const options = (list, chosen) => list.map(([v, t]) => h('option', { value: v, selected: v === (chosen ?? '') }, t));
   const rows = Object.entries(r0.fields).map(([name, x]) => {
     const tr = h('tr', { 'data-name': name });
@@ -178,7 +179,7 @@ function rule(w, r, from = null) {
   const when = Object.entries(r0.match.when ?? {});
   const content = [
     h('div.two', {}, input('What does this do?', 'name', r0.name, { required: true, maxLength: 80 }, 'People see this name when they are asked'), h('label', {}, 'Which address?', h('small', {}, `${r0.match.method}. A * stands for one part that differs`), h('input', { name: 'path', value: r0.match.path, required: true }))),
-    when.length ? h('div', {}, h('p', {}, 'Only when'), when.map(([n, v]) => h('label.tick', {}, h('input', { type: 'checkbox', name: `when ${n}`, value: v, checked: true }), h('span', {}, h('code', {}, n), ' is ', h('code', {}, v))))) : null,
+    when.length ? h('div', {}, h('p', {}, 'Only when'), when.map(([n, v]) => h('label.tick', {}, h('input', { type: 'checkbox', name: `when ${n}`, checked: true }), h('span', {}, h('code', {}, n), Array.isArray(v) ? ' is one of ' : ' is ', h('code', {}, [v].flat().join(', ')))))) : null,
     h('fieldset', {}, h('legend', {}, 'When an agent asks for this'), h('div.choice', {}, then.map(([v, t, small]) => h('label', {}, h('input', { type: 'radio', name: 'then', value: v, checked: r0.then === v }), t, h('small', {}, small))))),
     h('fieldset', {}, h('legend', {}, 'What is checked first'), h('div.two', {}, h('label', {}, 'Compare with a list', h('small', {}, state.lists.length ? 'Your own records, from the page "Lists"' : 'You have no list yet. Add one on the page "Lists"'), h('select', { name: 'list', onchange: () => lists() }, options([['', 'No list'], ...state.lists.map(l => [String(l.id), l.name])], String(r0.list?.id ?? '')))),
       h('label.uselist', {}, 'The field that says which row', h('select', { name: 'listfield' }, options(names, r0.list?.field))), h('label.uselist', {}, 'It is in the column', h('select', { name: 'listcolumn' })))),
@@ -204,19 +205,22 @@ function rule(w, r, from = null) {
 /* ---------- The other pages ---------- */
 const head = (title, text, ...more) => h('div.head', {}, h('div', {}, h('h2', {}, title), h('p', {}, text)), ...more);
 const doing = { ask: 'asks a person', allow: 'sends it if the checks pass', read: 'only reads', stop: 'never' };
+const ruleRow = (w, r) => h('li', {}, h('div', {}, h('b', {}, r.name), h('div', {}, h('small', {}, [`${r.match.method} ${r.match.path}: ${doing[r.then]}`, r.once ? `once for each ${r.once.map(n => (r.fields[n]?.label ?? n).toLowerCase()).join(' and ')}` : '', r.list ? `compared with "${state.lists.find(l => l.id === r.list.id)?.name}"` : '', r.above ? `${r.above.people} people above ${r.above.amount.toLocaleString()}` : r.people > 1 ? `${r.people} people` : ''].filter(Boolean).join(', ')))),
+          can('admin') ? h('div.bar', {}, button('Change', () => rule(w, r), '.small'), button('Remove', () => sure(`Remove "${r.name}"?`, 'Requests like this are then asked about as a new kind, without any checks.', 'Remove it', () => post('/api/rule/remove', { site: w.id, rule: r.id })), '.small')) : null);
 function websites() {
-  const add = () => dialog('Add a website', [input('Address', 'origin', '', { required: true, placeholder: 'https://erp.example.com' }, 'Only what comes before the first "/" counts'), input('Name', 'name', '', { maxLength: 60 }, 'You can leave this out')], { save: 'Add it', submit: v => post('/api/site', v) });
+  const add = () => dialog('Add a website', [input('Address', 'origin', '', { required: true, placeholder: 'https://erp.example.com' }, 'Only what comes before the first "/" counts'), input('Name', 'name', '', { maxLength: 60 }, 'You can leave this out'), h('label', {}, 'It runs on', h('small', {}, 'Brings rules that say which requests only read'), h('select', { name: 'kit' }, [['', 'Something else'], ...state.kits].map(([v, t]) => h('option', { value: v }, t))))], { save: 'Add it', submit: v => post('/api/site', v) });
   const change = w => dialog(w.name, [input('Name', 'name', w.name, { required: true }),
     h('fieldset', {}, h('legend', {}, 'What may an agent read?'), h('div.choice', {}, [['open', 'Every page', 'Except links that look as if they change something, such as /delete'], ['listed', 'Only the pages below', 'It has to ask for any other one']].map(([v, t, s]) => h('label', {}, h('input', { type: 'radio', name: 'reading', value: v, checked: w.reading === v }), t, h('small', {}, s))))),
-    h('label', {}, 'Pages that it may always read', h('small', {}, 'One on each line, such as /payments/*. A * stands for one part'), h('textarea', { name: 'pages', value: w.pages.join('\n') })), h('label', {}, 'Other addresses that the pages need', h('small', {}, 'One on each line, such as https://cdn.example.com'), h('textarea', { name: 'also', value: w.also.join('\n') }))],
+    h('label', {}, 'Pages that it may always read', h('small', {}, 'One on each line, such as /payments/*. A * stands for one part'), h('textarea', { name: 'pages', value: w.pages.join('\n') })), h('label', {}, 'Other addresses that the pages need', h('small', {}, 'One on each line, such as https://cdn.example.com'), h('textarea', { name: 'also', value: w.also.join('\n') })),
+    h('label', {}, 'When a name is sent twice with different values, this website uses', h('small', {}, 'Websites made with PHP use the last one. If you don\'t know, leave it: such a request is then stopped, or shown with both'), h('select', { name: 'repeats' }, [['', 'I don\'t know'], ['last', 'the last one'], ['first', 'the first one']].map(([v, t]) => h('option', { value: v, selected: v === (w.repeats ?? '') }, t))))],
   { submit: v => post('/api/site/save', { id: w.id, ...v, pages: v.pages.split('\n').filter(x => x.trim()), also: v.also.split('\n').filter(x => x.trim()) }) });
   const allow = (w, origin) => run(() => post('/api/site/save', { ...w, also: [...w.also, origin] }), `${origin} may be used now. Open the page again.`);
   return [head('Websites', 'What agents may do on each website. A rule comes from a request that you have seen: open one on the page "Requests" and choose "Make a rule from it".', can('admin') ? button('Add a website', add, '.go') : null),
     state.sites.map(w => {
       const refused = new Map(state.sessions.filter(l => l.site === w.id).flatMap(l => l.refused).filter(([o]) => !w.also.includes(o)));
       return h('section.card', {}, h('div.bar', {}, h('div', {}, h('h3', {}, w.name), h('small', {}, w.origin)), can('admin') ? h('div.bar.end', {}, button('Sign in for an agent', () => signIn(w), '.small'), button('Settings', () => change(w), '.small')) : null),
-        h('ul.things', {}, w.rules.map(r => h('li', {}, h('div', {}, h('b', {}, r.name), h('div', {}, h('small', {}, [`${r.match.method} ${r.match.path}: ${doing[r.then]}`, r.once ? `once for each ${r.once.map(n => (r.fields[n]?.label ?? n).toLowerCase()).join(' and ')}` : '', r.list ? `compared with "${state.lists.find(l => l.id === r.list.id)?.name}"` : '', r.above ? `${r.above.people} people above ${r.above.amount.toLocaleString()}` : r.people > 1 ? `${r.people} people` : ''].filter(Boolean).join(', ')))),
-          can('admin') ? h('div.bar', {}, button('Change', () => rule(w, r), '.small'), button('Remove', () => sure(`Remove "${r.name}"?`, 'Requests like this are then asked about as a new kind, without any checks.', 'Remove it', () => post('/api/rule/remove', { site: w.id, rule: r.id })), '.small')) : null)), w.rules.length ? null : h('li', {}, h('p', {}, 'No rules yet, so every request that would change something is asked about.'))),
+        h('ul.things', {}, w.rules.filter(r => r.then !== 'read').map(r => ruleRow(w, r)), w.rules.some(r => r.then !== 'read') ? null : h('li', {}, h('p', {}, 'No rules for changes yet, so every request that would change something is asked about.'))),
+        w.rules.some(r => r.then === 'read') ? h('details', {}, h('summary', {}, `${plural(w.rules.filter(r => r.then === 'read').length, 'rule')} for what only reads`), h('ul.things', {}, w.rules.filter(r => r.then === 'read').map(r => ruleRow(w, r)))) : null,
         refused.size ? h('div.notice', {}, h('p', {}, 'Its pages also wanted these addresses. If something on a page is missing, allow the one it needs.'), h('ul.things', {}, [...refused].map(([o, n]) => h('li', {}, h('span', {}, h('code', {}, o), h('small', {}, ` ${plural(n, 'time')}`)), can('admin') ? button('Allow', allow(w, o), '.small') : null)))) : null);
     }), state.sites.length ? null : h('div.card.empty', {}, h('h2', {}, 'No website yet'), h('p', {}, 'Add the one that your agent should work on.'))];
 }

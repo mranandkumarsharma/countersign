@@ -137,6 +137,15 @@ export class Store {
       return row;
     });
   }
+  /** A rule or list was changed while this waited, so it is described anew. The request itself stays the same. */
+  adopt(id: number, now: NewSend): void {
+    this.together(() => {
+      const old = this.get(id);
+      if (old?.state !== 'waiting' || old.fingerprint === now.fingerprint && old.rule === now.rule && old.needs === now.needs && JSON.stringify(old.lines) === JSON.stringify(now.lines)) return;
+      this.run('UPDATE sends SET fingerprint = ?, similar = ?, once = ?, rule = ?, lines = ?, warning = ?, needs = ? WHERE id = ?', now.fingerprint, now.similar, now.once, now.rule, JSON.stringify(now.lines), now.warning, now.needs, id);
+      this.record('checked again', 'Countersign', now.rule ? `With the rule "${now.rule}"` : 'Without a rule', id);
+    });
+  }
   /** Moves a request on, only if it is still in the state the caller thinks. */
   move(id: number, from: State, to: State, who: string, also: { note?: string; answer?: string } = {}): boolean {
     try {

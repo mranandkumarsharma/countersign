@@ -2,7 +2,7 @@
 // controls it, the gate sees every request. It keeps its sign-ins, and it has
 // nothing to do with the Chrome that a person uses.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
@@ -51,6 +51,10 @@ export class AgentBrowser {
       args: [`--proxy-server=http://127.0.0.1:${port}`, '--proxy-bypass-list=<-loopback>', `--ignore-certificate-errors-spki-list=${pin}`,
         '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic', ...shared ? ['--remote-debugging-port=0'] : []],
     });
+    // Many websites keep a sign-in in a cookie that Chrome forgets when it closes. The agent should stay signed in.
+    try { await context.addCookies(JSON.parse(readFileSync(this.jar, 'utf8'))); } catch { /* none yet */ }
+    const clock = setInterval(() => void this.remember(context), 2000).unref();
+    context.once('close', () => clearInterval(clock));
     // The question that counts is the one the gate asks, so a "Are you sure?" on the page is answered.
     const listen = (page: Page) => void page.on('dialog', d => { this.said.push(`The page asked: "${d.message()}"`); void d.accept().catch(() => {}); });
     await context.exposeBinding('__countersign', (_, text: string) => { try { this.pressed = { at: Date.now(), fields: JSON.parse(text) }; } catch { /* a page that plays with it */ } });
@@ -58,6 +62,12 @@ export class AgentBrowser {
     context.pages().forEach(listen);
     context.on('page', listen);
     return context;
+  }
+  private get jar(): string { return join(this.options.profile, 'countersign-cookies.json'); }
+  private kept = '';
+  private async remember(context: BrowserContext): Promise<void> {
+    const text = JSON.stringify((await context.cookies().catch(() => [])).filter(c => c.expires === -1));
+    if (text !== this.kept && (text !== '[]' || this.kept)) { this.kept = text; writeFileSync(this.jar, text, { mode: 0o600 }); }
   }
   private async page(): Promise<Page> {
     const again = !this.context && this.last !== '', context = await this.open(), page = context.pages().at(-1) ?? await context.newPage();
@@ -127,5 +137,8 @@ export class AgentBrowser {
     return (await this.page()).screenshot({ type: 'jpeg', quality: 70, timeout: 3000 }).catch(() => null);
   }
   get running(): boolean { return this.context !== undefined; }
-  async close(): Promise<void> { await (await this.context?.catch(() => undefined))?.close().catch(() => {}); }
+  async close(): Promise<void> {
+    const context = await this.context?.catch(() => undefined);
+    if (context) { await this.remember(context); await context.close().catch(() => {}); }
+  }
 }

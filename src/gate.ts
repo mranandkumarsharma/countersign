@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readRequest, type Asked, type Field } from './read.ts';
-import { answerKind, check, fieldRule, guess, outcome, pathOf, peopleNeeded, ruleFor, type Line, type OnPage, type Rule, type Site } from './rules.ts';
+import { answerKind, check, fieldRule, guess, means, outcome, pathOf, peopleNeeded, ruleFor, settle, type Line, type OnPage, type Rule, type Site } from './rules.ts';
 import type { NewSend, Person, Send, Store } from './store.ts';
 
 /** The points where a crash would hurt. The tests kill the program at each of them. */
@@ -43,14 +43,14 @@ export class Gate {
 
   private look(site: Site, session: Session, asked: Asked, page: OnPage[]): { rule: Rule | undefined; fields: Field[] | null; lines: Line[]; send: NewSend; blocked: string | null } {
     const { store } = this;
-    const path = pathOf(site, asked.url), fields = readRequest(asked);
+    const path = pathOf(site, asked.url), all = readRequest(asked), fields = all && settle(all, site.repeats);
     const rule = fields ? ruleFor(site, asked.method, path, fields) : undefined;
     const lines = check(rule, fields ?? [], page, rule?.list && store.lists().find(l => l.id === rule.list!.id));
-    const print = (keep: (f: Field) => boolean) => store.fingerprint([asked.method, path, fields ? fields.filter(keep).map(f => [f.name, f.type, f.value]) : asked.body.toString('base64')]);
+    const print = (keep: (f: Field) => boolean) => store.fingerprint([asked.method, path, all ? all.filter(keep).map(f => [f.name, f.type, f.value]) : asked.body.toString('base64')]);
     const fingerprint = print(f => fieldRule(rule, f.name)?.is !== 'ignore');
-    const once = rule?.once?.length ? JSON.stringify([rule.id, ...rule.once.map(name => fields!.find(f => f.name === name)?.value.trim().toLowerCase() ?? '')]) : null;
+    const once = rule?.once?.length ? JSON.stringify([rule.id, ...rule.once.map(name => fields!.filter(f => means(name, f.name)).map(f => f.value.trim().toLowerCase()).join(' '))]) : null;
     const send: NewSend = {
-      site: site.id, agent: session.agent, task: session.task, fingerprint, similar: rule ? fingerprint : print(f => guess(f) !== 'ignore'), once,
+      site: site.id, agent: session.agent, task: session.task, fingerprint, similar: rule ? fingerprint : print(f => guess(f, fields ?? []) !== 'ignore'), once,
       rule: rule?.name ?? null, method: asked.method, url: asked.url.origin + asked.url.pathname, lines, warning: null, needs: peopleNeeded(rule, fields ?? []),
     };
     const problems = lines.filter(l => l.problem).map(l => `${l.label}: ${l.problem}`);
@@ -114,13 +114,28 @@ export class Gate {
     return null;
   }
 
+  /** After a rule or a list was changed: checks everything that waits again. */
+  refresh(): void {
+    const { store } = this;
+    for (const [id, held] of [...this.held]) {
+      const row = store.get(id)!, site = store.site(row.site)!;
+      if (row.state !== 'waiting') continue;
+      const page = row.lines.filter(l => l.page !== null).map(l => ({ name: l.name, label: '', value: l.page!, visible: true }));
+      const { rule, send, blocked } = this.look(site, { id: '', site: site.id, agent: row.agent, name: '', task: row.task, person: false }, held.asked, page);
+      try { store.adopt(id, send); } catch (error) { if (/UNIQUE/.test(String(error))) continue; throw error; } // two requests that only now turn out to be the same
+      if (blocked) { if (store.move(id, 'waiting', 'blocked', 'Countersign', { note: `${blocked}. Nothing was sent.` })) this.done(id, { stopped: `${blocked}. Nothing was sent.` }); }
+      else if ((rule?.then === 'read' || rule?.then === 'allow' && !send.warning && send.needs === 1) && store.move(id, 'waiting', 'approved', `the rule "${rule.name}"`)) void this.go(id);
+    }
+  }
+
   /** Sends an approved request, once. */
   private async go(id: number): Promise<void> {
     const { store } = this, held = this.held.get(id)!, row = store.get(id)!, site = store.site(row.site)!;
     this.at?.('approved');
     // The rules or the list may have been changed since the question was asked.
     const now = this.look(site, { id: '', site: site.id, agent: row.agent, name: '', task: row.task, person: false }, held.asked, []);
-    const other = now.blocked ?? (now.send.fingerprint !== row.fingerprint || now.send.needs > row.needs && store.votes(id).length < now.send.needs ? 'The rule was changed after this was asked' : null);
+    // What is held are the bytes that were shown, so only the checks can have a new answer.
+    const other = now.blocked ?? (now.send.needs > row.needs && store.votes(id).length < now.send.needs ? 'The rule asks for more people now' : null);
     if (other) { store.move(id, 'approved', 'blocked', 'Countersign', { note: `${other}. Nothing was sent.` }); return this.done(id, { stopped: `${other}. Nothing was sent.` }); }
     if (!store.move(id, 'approved', 'sending', 'Countersign')) return this.done(id, { stopped: 'This was already sent, or it was withdrawn. Nothing was sent now.' });
 

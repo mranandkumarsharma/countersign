@@ -58,7 +58,7 @@ function readJson(words: string): Field[] | null {
   if (JSON.stringify(value) !== words && JSON.stringify(value) !== withoutSpaces(words)) return null;
   const fields: Field[] = [];
   const walk = (name: string, v: unknown): boolean => {
-    if (fields.length > 2000) return false;
+    if (fields.length > 5000) return false;
     if (v === null) return fields.push({ name, value: '', type: 'empty' }) > 0;
     if (typeof v === 'object') {
       const inside = Object.entries(v);

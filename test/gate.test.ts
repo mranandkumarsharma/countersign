@@ -41,10 +41,20 @@ test('what doesn\'t match is stopped, and nobody is asked', () => using({}, asyn
   }
   const { vendor: _, ...missing } = GOOD;
   assert.match((await w.ask('POST', '/payments', new URLSearchParams(missing).toString(), FORM)).text, /Pay to: missing/);
-  assert.match((await w.ask('POST', '/payments', new URLSearchParams([...Object.entries(GOOD), ['amount', '1']]).toString(), FORM)).text, /Amount: sent twice/);
+  assert.match((await w.ask('POST', '/payments', new URLSearchParams([...Object.entries(GOOD), ['amount', '1']]).toString(), FORM)).text, /Amount: sent twice, with different values/);
   assert.match((await w.ask('POST', '/payments', '{"amount":"18400","amount":"9"}', { 'content-type': 'application/json' })).text, /read with certainty/);
   assert.deepEqual(changes(w.portal), []);
   assert.equal(w.store.sends({ states: ['waiting', 'approved', 'done'] }).length, 0);
+}));
+
+test('a name that is sent twice: the value that the website uses is the one that is checked', () => using({}, async w => {
+  const twice = (first: string, last: string) => w.ask('POST', '/payments', `amount=${first}&${new URLSearchParams({ ...GOOD, amount: last })}`, FORM);
+  assert.match((await twice('1', '18400')).text, /sent twice/);
+  w.store.saveSite({ ...w.site, repeats: 'last' }, 'test', 'PHP');
+  assert.match((await twice('18400', '999999')).text, /Amount: it doesn't match/);
+  void twice('1', '18400');
+  const line = (await inState(w.store, 'waiting')).lines.find(l => l.name === 'amount')!;
+  assert.deepEqual([line.value, line.unused], ['18400', ['1']]);
 }));
 
 test('one invoice is sent once, however often it is asked', () => using({}, async w => {
@@ -142,6 +152,20 @@ test('a page that waits says so, and moves on to the real answer', () => using({
   const end = await w.ask('GET', `/payments?__countersign=${key}`);
   assert.deepEqual([end.status, end.headers.location], [303, '/payments/PAY-5001']);
   assert.ok(!w.portal.requests.some(r => r.includes('__countersign')));
+}));
+
+test('a rule that is made while a request waits is used at once', () => using({ rules: [] }, async w => {
+  const paid = w.pay(), wrong = w.pay({ reference: 'INV-9', form_token: 'x' });
+  await until(() => w.store.sends({ states: ['waiting'] }).length === 2);
+  const list = w.store.lists()[0]!;
+  w.store.saveSite({ ...w.site, rules: [{ ...PAY, list: { id: list.id, field: 'reference', column: 'invoice' } }] }, 'test', 'rule');
+  w.gate.refresh();
+  assert.match((await wrong).text, /not on the list/);
+  const [asked] = w.store.sends({ states: ['waiting'] });
+  assert.equal(asked!.rule, 'Pay an invoice'); assert.equal(asked!.lines[1]!.expected, '5010 0234 5678 90');
+  yes(w, asked!);
+  assert.equal((await paid).status, 303);
+  assert.match((await w.pay()).text, /sent only once/);
 }));
 
 test('many held requests don\'t use up the browser\'s connections', () => using({ rules: [] }, async w => {

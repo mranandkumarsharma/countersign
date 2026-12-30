@@ -23,7 +23,8 @@
     "build": "tsc -p tsconfig.build.json",
     "prepare": "npm run build",
     "check": "tsc --noEmit",
-    "test": "node --test --test-timeout=60000 'test/*.test.ts'"
+    "test": "node --test --test-timeout=60000 'test/*.test.ts'",
+    "live": "node --test --test-timeout=60000 'test/live/*.live.ts'"
   },
   "dependencies": {
     "playwright-core": "^1.66.1",
