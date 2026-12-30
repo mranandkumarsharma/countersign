@@ -90,8 +90,10 @@ export class AgentBrowser {
     else if (kind === 'check') await field.setChecked(/^(yes|true|on|1)$/i.test(value), { timeout: 5000 });
     else await field.fill(value, { timeout: 5000 });
   }
-  async press(ref: string): Promise<void> { await (await this.page()).locator(`aria-ref=${ref}`).click({ timeout: 8000, noWaitAfter: true }); }
-  async key(name: string): Promise<void> { await (await this.page()).keyboard.press(name); }
+  /** The page just before something was pressed: what the agent had filled in. */
+  form: Buffer | null = null;
+  async press(ref: string): Promise<void> { this.form = await this.picture(); await (await this.page()).locator(`aria-ref=${ref}`).click({ timeout: 8000, noWaitAfter: true }); }
+  async key(name: string): Promise<void> { if (name === 'Enter') this.form = await this.picture(); await (await this.page()).keyboard.press(name); }
 
   /** The page as text, with a name for each thing that can be used. */
   async look(): Promise<Seen> {

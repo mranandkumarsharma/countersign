@@ -53,7 +53,7 @@ export async function startServer({ gate, sessions, port, host = '127.0.0.1', ur
     const all = store.sends({ limit: 300 }), open = store.sends({ states: ['waiting', 'approved', 'sending', 'unknown'], limit: 500 });
     const names = new Map(store.agents().map(a => [a.id, a.name]));
     return {
-      me: person, now: Date.now(), sends: [...open, ...all.filter(s => !open.some(o => o.id === s.id))].map(s => ({ ...s, by: names.get(s.agent ?? 0) ?? 'Agent', held: gate.isHeld(s.id), votes: s.needs > 1 || s.state === 'waiting' ? store.votes(s.id) : [] })),
+      me: person, now: Date.now(), sends: [...open, ...all.filter(s => !open.some(o => o.id === s.id))].map(s => ({ ...s, by: names.get(s.agent ?? 0) ?? 'Agent', held: gate.isHeld(s.id), picture: sessions.pictures.has(s.id), votes: s.needs > 1 || s.state === 'waiting' ? store.votes(s.id) : [] })),
       sites: store.sites(), lists: store.lists().map(l => ({ id: l.id, name: l.name, columns: l.columns, count: l.rows.length, first: l.rows.slice(0, 5) })), agents: store.agents(),
       sessions: sessions.list().map(l => ({ id: l.id, site: l.site, agent: l.agent, name: l.name, task: l.task, started: l.started, person: l.person, shared: l.shared, running: l.browser.running, refused: [...l.proxy.refused].slice(0, 20) })),
       people: person.role === 'admin' ? store.people() : store.people().map(({ id, name, role, off }) => ({ id, name, role, off })),
@@ -196,6 +196,8 @@ export async function startServer({ gate, sessions, port, host = '127.0.0.1', ur
         }
         const one = /^\/api\/request\/(\d+)$/.exec(path)?.[1];
         if (one) return reply(200, { history: store.history(Number(one)) });
+        const form = /^\/api\/request\/(\d+)\/picture$/.exec(path)?.[1], shot = form && sessions.pictures.get(Number(form));
+        if (shot) return reply(200, shot, 'image/jpeg');
         if (path === '/api/history') return reply(200, { history: store.history(undefined, 300), check: store.verify() });
         const picture = /^\/api\/picture\/([\w-]+)$/.exec(path)?.[1];
         if (picture) { const p = await sessions.get(picture)?.browser.picture(); return p ? reply(200, p, 'image/jpeg') : reply(404, { error: 'No picture.' }); }

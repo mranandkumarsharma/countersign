@@ -18,7 +18,17 @@ export class Sessions {
   private certificates: Certificates;
   private folder: string;
   private holdMs: number | undefined;
-  constructor(gate: Gate, certificates: Certificates, folder: string, holdMs?: number) { this.gate = gate; this.certificates = certificates; this.folder = folder; this.holdMs = holdMs; }
+  /** What the page looked like when each request was made. Only in memory, because a page can show anything. */
+  readonly pictures = new Map<number, Buffer>();
+  constructor(gate: Gate, certificates: Certificates, folder: string, holdMs?: number) {
+    this.gate = gate; this.certificates = certificates; this.folder = folder; this.holdMs = holdMs;
+    gate.events.on('asked', (send: Send, session: Session) => {
+      const form = this.live.get(session.id)?.browser.form;
+      if (!form || this.pictures.has(send.id)) return;
+      this.pictures.set(send.id, form);
+      if (this.pictures.size > 100) this.pictures.delete(this.pictures.keys().next().value!);
+    });
+  }
 
   list(): Live[] { return [...this.live.values()]; }
   get(id: string): Live | undefined { return this.live.get(id); }

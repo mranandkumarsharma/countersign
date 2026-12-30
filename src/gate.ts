@@ -29,7 +29,7 @@ const header = (headers: string[], name: string) => { const i = headers.findInde
 
 export class Gate {
   readonly store: Store;
-  /** Says 'held', with the request, when a person is needed. */
+  /** Says 'held', with the request, when a person is needed, and 'asked' for every request, also for a stopped one. */
   readonly events = new EventEmitter();
   private forward: Forward;
   private at: ((point: CrashPoint) => void) | undefined;
@@ -73,9 +73,10 @@ export class Gate {
     const stop = (row: Send): Ticket => ({ key: '', send: row, settled: Promise.resolve({ stopped: `${row.problem}. Nothing was sent.` }) });
 
     if (rule?.then === 'read' && !blocked) return { key: '', send: null, settled: this.pass(asked) };
-    if (blocked) return stop(store.block(send, blocked));
+    if (blocked) { const row = store.block(send, blocked); this.events.emit('asked', row, session); return stop(row); }
 
     const row = store.ask(send);
+    this.events.emit('asked', row, session);
     const open = this.held.get(row.id);
     if (open) return open.ticket; // the same request, pressed twice
     if (row.state === 'sending') return { key: '', send: row, settled: Promise.resolve({ stopped: 'The same request is being sent right now.' }) };
