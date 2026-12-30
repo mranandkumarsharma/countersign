@@ -21,6 +21,7 @@ export type Rule = {
   match: { method: string; path: string; when?: { [field: string]: string } };
   /** ask: a person approves each one. allow: sent if every check passes. read: it changes nothing. stop: never. */
   then: 'ask' | 'allow' | 'read' | 'stop';
+  /** In a name, `*` stands for anything: `lines.*.note`. */
   fields: { [name: string]: FieldRule };
   /** A field that the rule doesn't know. */
   others: 'stop' | 'show';
@@ -74,6 +75,12 @@ export function ruleFor(site: Site, method: string, path: string, fields: Field[
 
 /** Links that often change something although they look like pages. */
 const CHANGING = /(^|[^a-z])(delete|remove|destroy|void|cancel|approve|confirm|validate|reopen|disable|enable|activate|deactivate|unsubscribe|revoke|purge|execute|sign-?out|log-?out)($|[^a-z])/i;
+export function fieldRule(rule: Rule | undefined, name: string): FieldRule | undefined {
+  if (!rule) return undefined;
+  if (Object.hasOwn(rule.fields, name)) return rule.fields[name];
+  const fits = Object.keys(rule.fields).filter(p => p.includes('*') && new RegExp(`^${p.split('*').map(escape).join('.*')}$`, 's').test(name));
+  return rule.fields[fits.sort((a, b) => b.length - a.length)[0] ?? ''];
+}
 export function mayRead(site: Site, url: URL): boolean {
   if (site.pages.some(p => like(p, url.pathname + url.search) || like(p, url.pathname) && !CHANGING.test(decodeSafely(url.search)))) return true;
   return site.reading === 'open' && !CHANGING.test(decodeSafely(url.pathname + url.search));
@@ -111,7 +118,7 @@ const nice = (name: string) => { const w = words(name); return w.charAt(0).toUpp
 export function check(rule: Rule | undefined, fields: Field[], page: OnPage[], list?: List): Line[] {
   const row = rule?.list && list ? findRow(rule.list, list, fields) : undefined;
   const lines = fields.map((field): Line => {
-    const own = rule && Object.hasOwn(rule.fields, field.name) ? rule.fields[field.name]! : undefined;
+    const own = fieldRule(rule, field.name);
     const is = own?.is ?? (isSecret(field.name) ? 'secret' : rule ? 'show' : guess(field) === 'ignore' ? 'ignore' : 'show');
     const input = page.find(p => p.name === field.name && p.visible) ?? page.find(p => p.visible && p.label !== '' && p.label === own?.label);
     const line: Line = { name: field.name, label: own?.label ?? input?.label ?? page.find(p => p.name === field.name && p.label)?.label ?? nice(field.name), value: field.value, type: field.type,
@@ -134,7 +141,7 @@ export function check(rule: Rule | undefined, fields: Field[], page: OnPage[], l
     return line;
   });
   for (const [name, own] of Object.entries(rule?.fields ?? {}))
-    if (own.is !== 'ignore' && !fields.some(f => f.name === name) && (own.column || own.is === 'same' || rule!.once?.includes(name) || rule!.above?.field === name || own.max !== undefined))
+    if (own.is !== 'ignore' && !name.includes('*') && !fields.some(f => f.name === name) && (own.column || own.is === 'same' || rule!.once?.includes(name) || rule!.above?.field === name || own.max !== undefined))
       lines.push({ name, label: own.label ?? nice(name), value: '', type: 'empty', page: null, expected: own.value ?? null, kind: 'shown', problem: 'missing' });
   return lines;
 }
@@ -186,8 +193,25 @@ function brief(errors: unknown): string {
   return String(text).slice(0, 300);
 }
 
+const TELLS_APART = /^[?@]?(?:.*\.)?(action|method|model|op|operation|operationName|cmd|command|do|task|next-action|x-http-method-override)$/i;
+/** A first rule from a request that a person has just seen. They can change all of it. */
+export function suggest(site: Site, send: { method: string; url: string; lines: Line[] }, id: string): Rule {
+  const plain = send.lines.filter(l => l.kind === 'shown');
+  const when = Object.fromEntries(plain.filter(l => TELLS_APART.test(l.name) && l.value.length < 60).map(l => [l.name, l.value]));
+  const url = new URL(send.url), last = url.pathname.split('/').filter(p => p && !/\d/.test(p)).at(-1) ?? 'request';
+  const hidden = (l: Line) => l.page === null && l.type !== 'file';
+  return {
+    id, name: nice(String(Object.values(when)[0] ?? last)), then: 'ask', others: 'stop',
+    match: { method: send.method, path: pathOf(site, url).replace(/\/\d+(?=\/|$)/g, '/*'), ...Object.keys(when).length ? { when } : {} },
+    fields: Object.fromEntries(send.lines.map((l): [string, FieldRule] => [l.name,
+      l.kind === 'secret' ? { is: 'secret', label: l.label } : l.kind === 'ignored' ? { is: 'ignore' }
+        : l.name in when || hidden(l) && l.value.length < 40 && !/\d{3}/.test(l.value) ? { is: 'same', label: l.label, value: l.value } : { is: 'show', label: l.label }])),
+  };
+}
+
 /** Says what is wrong with a rule that a person or a file gives us, or null. */
 export function ruleProblem(rule: Rule, lists: List[]): string | null {
+  if (typeof rule !== 'object' || !rule || typeof rule.id !== 'string' || typeof rule.fields !== 'object' || !rule.fields || !rule.match) return 'That is not a rule.';
   if (!rule.name?.trim()) return 'The rule needs a name.';
   if (!/^[A-Z]{3,10}$/.test(rule.match?.method ?? '') || !/^(\/|https?:\/\/[^/]+\/)/.test(rule.match.path ?? '')) return 'The rule needs a method and a path.';
   if (!['ask', 'allow', 'read', 'stop'].includes(rule.then) || !['stop', 'show'].includes(rule.others)) return 'That is not something a rule can do.';

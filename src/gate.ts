@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readRequest, type Asked, type Field } from './read.ts';
-import { answerKind, check, guess, outcome, pathOf, peopleNeeded, ruleFor, type Line, type OnPage, type Rule, type Site } from './rules.ts';
+import { answerKind, check, fieldRule, guess, outcome, pathOf, peopleNeeded, ruleFor, type Line, type OnPage, type Rule, type Site } from './rules.ts';
 import type { NewSend, Person, Send, Store } from './store.ts';
 
 /** The points where a crash would hurt. The tests kill the program at each of them. */
@@ -47,7 +47,7 @@ export class Gate {
     const rule = fields ? ruleFor(site, asked.method, path, fields) : undefined;
     const lines = check(rule, fields ?? [], page, rule?.list && store.lists().find(l => l.id === rule.list!.id));
     const print = (keep: (f: Field) => boolean) => store.fingerprint([asked.method, path, fields ? fields.filter(keep).map(f => [f.name, f.type, f.value]) : asked.body.toString('base64')]);
-    const fingerprint = print(f => rule?.fields[f.name]?.is !== 'ignore');
+    const fingerprint = print(f => fieldRule(rule, f.name)?.is !== 'ignore');
     const once = rule?.once?.length ? JSON.stringify([rule.id, ...rule.once.map(name => fields!.find(f => f.name === name)?.value.trim().toLowerCase() ?? '')]) : null;
     const send: NewSend = {
       site: site.id, agent: session.agent, task: session.task, fingerprint, similar: rule ? fingerprint : print(f => guess(f) !== 'ignore'), once,
