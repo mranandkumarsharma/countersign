@@ -36,7 +36,7 @@ npm start
 ```
 
 1. **Add the website**, and sign in there once yourself. The agent uses that sign-in and never sees the password.
-2. **Connect an agent.** The page "Agents" gives you the command. Claude Code and other agents that speak MCP get six tools (`open`, `look`, `fill`, `press`, `key`, `wait`). Playwright and Puppeteer connect to a browser over CDP and keep their own way of working. Other tools that can do that, such as browser-use, should work too, but haven't been tried.
+2. **Connect an agent.** The page "Agents" gives you the command. Agents that speak MCP, such as Claude Code, get six tools (`open`, `look`, `fill`, `press`, `key`, `wait`). Playwright and Puppeteer connect to a browser over CDP and keep their own way of working. Other tools that can do that, such as browser-use, should work too, but haven't been tried.
 3. **Let it work.** The first time that it wants to change something, you see the request as it is. Press "Make a rule from it", and the next one is checked for you.
 
 ![A rule: which fields are shown, compared with a list, or sent only once](docs/images/rule.png)
@@ -69,7 +69,7 @@ A rule can compare fields with a list from a CSV file, set a highest amount, ask
 
 The real programs found two holes that the made-up website hadn't. In Dolibarr, `?action=…` in the address counted more than the same field in the form, so a harmless-looking request paid an invoice. And a `HEAD` request to a "confirm" link did the same as opening it. Both are closed, and both attacks are now tests.
 
-It hasn't been used by a company yet, and nobody outside has checked its security.
+The MCP tools were tested with the official MCP library, and not yet with a real AI model. Countersign hasn't been used by a company yet, and nobody outside has checked its security.
 
 ## More
 
