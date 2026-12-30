@@ -16,6 +16,8 @@ import { connect, type Sessions } from './sessions.ts';
 import type { Agent, Person, Role } from './store.ts';
 
 type Body = { [key: string]: unknown };
+/** How to start this same program again, also when it runs from a folder and `countersign` isn't a command. */
+const COMMAND = /[\\/]cli\.[jt]s$/.test(process.argv[1] ?? '') ? `node "${process.argv[1]}"` : 'countersign';
 export type ServerOptions = { gate: Gate; sessions: Sessions; port: number; host?: string; /** The address people use, if it isn't this computer's own. */ url?: string; web: string };
 const DAY = 86_400_000, MAX = 20 * 1024 * 1024;
 const text = (v: unknown, most = 200): string => String(v ?? '').trim().slice(0, most);
@@ -54,7 +56,7 @@ export async function startServer({ gate, sessions, port, host = '127.0.0.1', ur
     const all = store.sends({ limit: 300 }), open = store.sends({ states: ['waiting', 'approved', 'sending', 'unknown'], limit: 500 });
     const names = new Map(store.agents().map(a => [a.id, a.name]));
     return {
-      me: person, now: Date.now(), kits: Object.entries(KITS).map(([id, k]) => [id, k.title]), sends: [...open, ...all.filter(s => !open.some(o => o.id === s.id))].map(s => ({ ...s, by: names.get(s.agent ?? 0) ?? 'Agent', held: gate.isHeld(s.id), picture: sessions.pictures.has(s.id), votes: s.needs > 1 || s.state === 'waiting' ? store.votes(s.id) : [] })),
+      me: person, now: Date.now(), command: COMMAND, kits: Object.entries(KITS).map(([id, k]) => [id, k.title]), sends: [...open, ...all.filter(s => !open.some(o => o.id === s.id))].map(s => ({ ...s, by: names.get(s.agent ?? 0) ?? 'Agent', held: gate.isHeld(s.id), picture: sessions.pictures.has(s.id), votes: s.needs > 1 || s.state === 'waiting' ? store.votes(s.id) : [] })),
       sites: store.sites(), lists: store.lists().map(l => ({ id: l.id, name: l.name, columns: l.columns, count: l.rows.length, first: l.rows.slice(0, 5) })), agents: store.agents(),
       sessions: sessions.list().map(l => ({ id: l.id, site: l.site, agent: l.agent, name: l.name, task: l.task, started: l.started, person: l.person, shared: l.shared, running: l.browser.running, refused: [...l.proxy.refused].slice(0, 20) })),
       people: person.role === 'admin' ? store.people() : store.people().map(({ id, name, role, off }) => ({ id, name, role, off })),

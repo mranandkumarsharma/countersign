@@ -239,7 +239,7 @@ function lists() {
 function agents() {
   const at = location.origin, how = key => {
     const names = state.sites.map(w => w.name), s = names[0] ?? 'NAME', env = `COUNTERSIGN_KEY=${key}${at === 'http://127.0.0.1:7310' ? '' : ` COUNTERSIGN_URL=${at}`}`;
-    const add = `claude mcp add countersign${env.split(' ').map(x => ` -e ${x}`).join('')} -- countersign mcp --site "${s}"`, cdp = `${env} countersign browser --site "${s}" --task "Pay the invoices"`;
+    const add = `claude mcp add countersign${env.split(' ').map(x => ` -e ${x}`).join('')} -- ${state.command} mcp --site "${s}"`, cdp = `${env} ${state.command} browser --site "${s}" --task "Pay the invoices"`;
     return [h('fieldset', {}, h('legend', {}, 'Claude Code'), h('p', {}, 'Run this once. Any other agent that speaks MCP starts the same command.'), h('pre', {}, add), copy(add)), h('fieldset', {}, h('legend', {}, 'Playwright, Puppeteer or browser-use'), h('p', {}, 'This prints an address. Connect to it instead of starting a browser: connectOverCDP(address), or Browser(cdp_url=address).'), h('pre', {}, cdp), copy(cdp))];
   };
   const add = () => dialog('Connect an agent', [input('Name', 'name', '', { required: true, placeholder: 'Claude Code', maxLength: 60 }, 'People see it when they are asked. Give each agent that works at the same time its own')], { save: 'Make a key', submit: async v => { const { key } = await post('/api/agent', v); dialog(`${v.name} can connect`, [h('div.notice', {}, h('b', {}, 'This key is shown only now.'), h('pre', {}, key), copy(key)), how(key)], { narrow: false }); } });
