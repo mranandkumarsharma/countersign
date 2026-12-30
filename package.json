@@ -1,0 +1,38 @@
+{
+  "name": "countersign",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "An approval gate for browser agents. A person approves the exact request before it leaves.",
+  "license": "MIT",
+  "bin": {
+    "countersign": "dist/src/cli.js"
+  },
+  "files": [
+    "dist",
+    "web",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.ts start",
+    "practice": "node src/cli.ts practice",
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "check": "tsc --noEmit",
+    "test": "node --test --test-timeout=60000 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2"
+  }
+}

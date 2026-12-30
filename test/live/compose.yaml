@@ -1,0 +1,34 @@
+# Two real web apps for the live tests. Reachable only from this computer, with
+# made-up passwords and nothing real inside.
+name: countersign
+services:
+  odoo-db:
+    image: postgres:17-alpine
+    environment: {POSTGRES_USER: odoo, POSTGRES_PASSWORD: only-on-this-computer, POSTGRES_DB: postgres}
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "odoo"], interval: 2s, retries: 30}
+  odoo:
+    image: odoo:19.0
+    depends_on: {odoo-db: {condition: service_healthy}}
+    environment: {HOST: odoo-db, USER: odoo, PASSWORD: only-on-this-computer}
+    command: ["odoo", "-d", "shop", "-i", "purchase,account", "--without-demo=all", "--max-cron-threads=0", "--log-level=warn"]
+    ports: ["127.0.0.1:8879:8069"]
+  dolibarr-db:
+    image: mariadb:11
+    environment: {MARIADB_DATABASE: dolibarr, MARIADB_USER: dolibarr, MARIADB_PASSWORD: only-on-this-computer, MARIADB_RANDOM_ROOT_PASSWORD: "1"}
+    healthcheck: {test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"], interval: 2s, retries: 60}
+  dolibarr:
+    image: dolibarr/dolibarr:latest
+    depends_on: {dolibarr-db: {condition: service_healthy}}
+    environment:
+      DOLI_INSTALL_AUTO: "1"
+      DOLI_DB_HOST: dolibarr-db
+      DOLI_DB_NAME: dolibarr
+      DOLI_DB_USER: dolibarr
+      DOLI_DB_PASSWORD: only-on-this-computer
+      DOLI_URL_ROOT: http://127.0.0.1:8880
+      DOLI_ADMIN_LOGIN: admin
+      DOLI_ADMIN_PASSWORD: only-on-this-computer
+      DOLI_ENABLE_MODULES: Societe,Facture,Fournisseur,Banque
+      DOLI_COMPANY_NAME: Kaveri Traders
+      DOLI_COMPANY_COUNTRYCODE: IN
+    ports: ["127.0.0.1:8880:80"]
